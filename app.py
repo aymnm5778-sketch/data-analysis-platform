@@ -2,6 +2,7 @@ import io
 import pandas as pd, plotly.express as px, streamlit as st
 from core import data as D
 from core.report import pdf_report
+from core import questions as Q
 
 st.set_page_config(page_title="Data Analysis Platform", layout="wide")
 PAGES = ["Dashboard", "Data Explorer", "Data Cleaning", "Exploratory Data Analysis",
@@ -34,7 +35,8 @@ if df.empty:
     st.stop()
 num = df.select_dtypes("number").columns.tolist()
 cat = [c for c in df if c not in num]
-page = st.sidebar.radio("Section", PAGES)
+extra = ["Analysis Questions"] if Q.NEEDED <= set(df.columns) else []
+page = st.sidebar.radio("Section", PAGES + extra)
 st.title(page)
 
 def apply(new, note):
@@ -179,6 +181,9 @@ def export():
         st.download_button("Download PDF", pdf_report(df, up.name, S.log), "report.pdf")
 
 try:
-    dict(zip(PAGES, [dashboard, explorer, cleaning, eda, visuals, preprocessing, export]))[page]()
+    if page == "Analysis Questions":
+        Q.page(S.original)
+    else:
+        dict(zip(PAGES, [dashboard, explorer, cleaning, eda, visuals, preprocessing, export]))[page]()
 except Exception as e:
     st.error(f"That operation failed: {e}. Check the selected columns and try again.")
