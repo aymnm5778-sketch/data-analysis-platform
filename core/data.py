@@ -24,6 +24,8 @@ def detect_types(df):
         if s.empty or s.str.match(r"0\d").any():  # keep codes such as 00123
             continue
         num = pd.to_numeric(s.str.replace(",", ""), errors="coerce")
+        if s.nunique() > .9 * len(s) and num.isna().any():  # keep mixed ID columns as text
+            continue
         if num.notna().mean() >= .95:
             df[c] = pd.to_numeric(df[c].astype(str).str.strip().str.replace(",", ""), errors="coerce")
         elif s.str.match(r"\d{1,4}[-/]\d{1,2}[-/]\d{1,4}").mean() >= .95:
