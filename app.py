@@ -121,12 +121,23 @@ def eda():
         stats["mode"] = df[num].mode().reindex([0]).iloc[0]
         st.dataframe(stats)
     col = st.selectbox("Frequency distribution", df.columns)
-    st.dataframe(df[col].value_counts(dropna=False).head(50))
+    freq = df[col].value_counts(dropna=False).head(50)
+    st.dataframe(freq)
+    if col in num:
+        st.plotly_chart(px.histogram(df, x=col, title=f"Distribution of {col}"))
+    else:
+        top = freq.head(20)
+        st.plotly_chart(px.bar(x=top.index.astype(str), y=top.values, labels={"x": col, "y": "count"},
+                               title=f"Most frequent values of {col}"))
     st.subheader("Group and aggregate")
     g = st.selectbox("Group by", df.columns)
     v = st.selectbox("Value", df.columns, index=len(df.columns) - 1)
     f = st.selectbox("Aggregation", ["count", "nunique"] + (["mean", "median", "sum", "min", "max"] if v in num else []))
-    st.dataframe(df.groupby(g, dropna=False, observed=True)[v].agg(f).rename(f"{f} of {v}").sort_values(ascending=False))
+    grouped = df.groupby(g, dropna=False, observed=True)[v].agg(f).rename(f"{f} of {v}").sort_values(ascending=False)
+    st.dataframe(grouped)
+    top = grouped.head(20)
+    st.plotly_chart(px.bar(x=top.index.astype(str), y=top.values, labels={"x": g, "y": f"{f} of {v}"},
+                           title=f"{f} of {v} by {g} (top 20)"))
     st.subheader("Relationship between two columns")
     x = st.selectbox("First column", df.columns)
     y = st.selectbox("Second column", df.columns, index=min(1, len(df.columns) - 1))
@@ -134,14 +145,22 @@ def eda():
         st.info("Choose two different columns.")
     elif x in num and y in num:
         st.metric("Pearson correlation", f"{df[x].corr(df[y]):.3f}")
+        st.plotly_chart(px.scatter(df.sample(min(len(df), 5000), random_state=0), x=x, y=y, title=f"{y} vs {x}"))
     elif x in num or y in num:
         n, c = (x, y) if x in num else (y, x)
         st.dataframe(df.groupby(c, observed=True)[n].describe())
+        keep = df[c].value_counts().head(15).index
+        st.plotly_chart(px.box(df[df[c].isin(keep)], x=c, y=n, title=f"{n} by {c} (15 most frequent)"))
     else:
         top = lambda s: s.where(s.isin(s.value_counts().index[:20]))
-        st.dataframe(pd.crosstab(top(df[x]), top(df[y])))
+        tab = pd.crosstab(top(df[x]), top(df[y]))
+        st.dataframe(tab)
+        if tab.size:
+            st.plotly_chart(px.imshow(tab, text_auto=True, title="Counts (20 most frequent values)"))
     if len(num) > 1:
-        st.subheader("Correlation matrix"); st.dataframe(df[num].corr().round(3))
+        st.subheader("Correlation matrix"); corr = df[num].corr().round(3); st.dataframe(corr)
+        st.plotly_chart(px.imshow(corr, text_auto=".2f", zmin=-1, zmax=1, color_continuous_scale="RdBu_r",
+                                  title="Correlation heatmap"))
 
 def visuals():
     kind = st.selectbox("Chart", ["Histogram", "Bar", "Pie", "Box", "Scatter", "Line", "Correlation heatmap"])
