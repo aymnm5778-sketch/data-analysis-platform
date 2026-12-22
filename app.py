@@ -20,7 +20,8 @@ try:
     key = (up.file_id, sheet)
     if st.session_state.get("key") != key:
         df0 = D.load(up.name, raw, sheet)
-        st.session_state.update(key=key, df=df0, original=df0, log=[], processed=None)
+        base, steps = df0, []
+        st.session_state.update(key=key, df=base, base=base, original=df0, steps=steps, log=list(steps), processed=None)
 except Exception as e:
     st.error(f"Could not read this file: {e}")
     st.stop()
@@ -30,7 +31,7 @@ df = S.df
 if df.empty:
     st.warning("There are no rows. Choose another sheet or file, or reset.")
     if st.button("Reset data"):
-        S.df, S.log = S.original, []
+        S.df, S.log = S.base, list(S.steps)
         st.rerun()
     st.stop()
 num = df.select_dtypes("number").columns.tolist()
@@ -44,7 +45,11 @@ def apply(new, note):
     S.log.append(note)
     st.rerun()
 
+def auto_note():
+    pass
+
 def dashboard():
+    auto_note()
     a, b, c, d = st.columns(4)
     a.metric("Rows", f"{len(df):,}"); b.metric("Columns", df.shape[1])
     c.metric("Missing cells", f"{df.isna().sum().sum():,}"); d.metric("Duplicate rows", f"{df.duplicated().sum():,}")
@@ -75,11 +80,16 @@ def cleaning():
     a.metric("Rows now", f"{len(df):,}", len(df) - len(S.original))
     b.metric("Columns", df.shape[1], df.shape[1] - S.original.shape[1])
     c.metric("Missing cells", f"{df.isna().sum().sum():,}", int(df.isna().sum().sum() - S.original.isna().sum().sum()))
+    st.subheader("Current data")
+    st.dataframe(df.head(100))
+    st.caption(f"Showing the first 100 of {len(df):,} rows.")
     gaps = D.quality(df).query("missing > 0")
     if gaps.empty:
         st.success("No missing values in the current data.")
     else:
+        st.write("Columns with missing values")
         st.dataframe(gaps)
+    st.subheader("Choose a cleaning operation")
     op = st.selectbox("Operation", ["Tidy text (spaces and capitals)", "Handle missing values",
         "Remove duplicate rows", "Convert column type", "Outliers (IQR)"])
     if op.startswith("Tidy"):
@@ -107,42 +117,51 @@ def cleaning():
         if st.button("Remove outlier rows"): apply(df[~mask], f"Removed outliers in {col}")
     else:
         st.info("This dataset has no numeric columns.")
-    st.write("Applied:", "; ".join(S.log) or "nothing yet")
-    st.subheader("Current data after cleaning")
-    st.dataframe(df.head(100))
-    st.caption(f"Showing the first 100 of {len(df):,} rows.")
+    st.write("Extra steps applied:", "; ".join(S.log) or "none")
     if st.button("Reset data"):
-        S.df, S.log, S.processed = S.original, [], None
+        S.df, S.log, S.processed = S.base, list(S.steps), None
         st.rerun()
 
 def eda():
+    ids = [c for c in df if df[c].nunique() > .9 * len(df)]
+    small = [c for c in cat if 2 <= df[c].nunique() <= 30]
+    nums = [c for c in num if c not in ids]
+    at = lambda opts, i=0: list(df.columns).index(opts[i]) if len(opts) > i else 0
+    note = lambda c: st.caption(f"{c} is almost all unique values (like an ID), so this result is not meaningful.") if c in ids else None
     if num:
         stats = df[num].agg(["count", "mean", "median", "std", "min", "max"]).T
         stats["mode"] = df[num].mode().reindex([0]).iloc[0]
         st.dataframe(stats)
-    col = st.selectbox("Frequency distribution", df.columns)
+    st.subheader("Frequency distribution")
+    col = st.selectbox("Column", df.columns, index=at(small or nums or list(df.columns)))
+    note(col)
     freq = df[col].value_counts(dropna=False).head(50)
     st.dataframe(freq)
-    if col in num:
+    if col in num and col not in ids:
         st.plotly_chart(px.histogram(df, x=col, title=f"Distribution of {col}"))
-    else:
+    elif col not in ids:
         top = freq.head(20)
         st.plotly_chart(px.bar(x=top.index.astype(str), y=top.values, labels={"x": col, "y": "count"},
                                title=f"Most frequent values of {col}"))
     st.subheader("Group and aggregate")
-    g = st.selectbox("Group by", df.columns)
-    v = st.selectbox("Value", df.columns, index=len(df.columns) - 1)
-    f = st.selectbox("Aggregation", ["count", "nunique"] + (["mean", "median", "sum", "min", "max"] if v in num else []))
+    g = st.selectbox("Group by", df.columns, index=at(small or list(df.columns)))
+    v = st.selectbox("Value", df.columns, index=at(nums or list(df.columns)))
+    f = st.selectbox("Aggregation", (["mean", "median", "sum", "min", "max"] if v in num else []) + ["count", "nunique"])
+    note(g)
     grouped = df.groupby(g, dropna=False, observed=True)[v].agg(f).rename(f"{f} of {v}").sort_values(ascending=False)
     st.dataframe(grouped)
-    top = grouped.head(20)
-    st.plotly_chart(px.bar(x=top.index.astype(str), y=top.values, labels={"x": g, "y": f"{f} of {v}"},
-                           title=f"{f} of {v} by {g} (top 20)"))
+    if g not in ids:
+        top = grouped.head(20)
+        st.plotly_chart(px.bar(x=top.index.astype(str), y=top.values, labels={"x": g, "y": f"{f} of {v}"},
+                               title=f"{f} of {v} by {g} (top 20)"))
     st.subheader("Relationship between two columns")
-    x = st.selectbox("First column", df.columns)
-    y = st.selectbox("Second column", df.columns, index=min(1, len(df.columns) - 1))
+    x = st.selectbox("First column", df.columns, index=at(nums or list(df.columns)))
+    y = st.selectbox("Second column", df.columns, index=at(nums, 1) if len(nums) > 1 else at(small or list(df.columns)))
+    note(x); note(y)
     if x == y:
         st.info("Choose two different columns.")
+    elif x in ids or y in ids:
+        st.info("Choose columns that are not IDs.")
     elif x in num and y in num:
         st.metric("Pearson correlation", f"{df[x].corr(df[y]):.3f}")
         st.plotly_chart(px.scatter(df.sample(min(len(df), 5000), random_state=0), x=x, y=y, title=f"{y} vs {x}"))
@@ -156,11 +175,13 @@ def eda():
         tab = pd.crosstab(top(df[x]), top(df[y]))
         st.dataframe(tab)
         if tab.size:
-            st.plotly_chart(px.imshow(tab, text_auto=True, title="Counts (20 most frequent values)"))
-    if len(num) > 1:
-        st.subheader("Correlation matrix"); corr = df[num].corr().round(3); st.dataframe(corr)
-        st.plotly_chart(px.imshow(corr, text_auto=".2f", zmin=-1, zmax=1, color_continuous_scale="RdBu_r",
-                                  title="Correlation heatmap"))
+            st.plotly_chart(px.imshow(tab, text_auto=True, aspect="auto", title="Counts (20 most frequent values)"))
+    if len(nums) > 1:
+        st.subheader("Correlation matrix")
+        corr = df[nums].corr().round(3)
+        st.dataframe(corr)
+        st.plotly_chart(px.imshow(corr, text_auto=".2f", aspect="auto", zmin=-1, zmax=1,
+                                  color_continuous_scale="RdBu_r", title="Correlation heatmap"))
 
 def visuals():
     kind = st.selectbox("Chart", ["Histogram", "Bar", "Pie", "Box", "Scatter", "Line", "Correlation heatmap"])
