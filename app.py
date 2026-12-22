@@ -71,7 +71,15 @@ def explorer():
     st.download_button("Download filtered CSV", view.to_csv(index=False), "filtered.csv")
 
 def cleaning():
-    st.dataframe(D.quality(df).query("missing > 0"))
+    a, b, c = st.columns(3)
+    a.metric("Rows now", f"{len(df):,}", len(df) - len(S.original))
+    b.metric("Columns", df.shape[1], df.shape[1] - S.original.shape[1])
+    c.metric("Missing cells", f"{df.isna().sum().sum():,}", int(df.isna().sum().sum() - S.original.isna().sum().sum()))
+    gaps = D.quality(df).query("missing > 0")
+    if gaps.empty:
+        st.success("No missing values in the current data.")
+    else:
+        st.dataframe(gaps)
     op = st.selectbox("Operation", ["Tidy text (spaces and capitals)", "Handle missing values",
         "Remove duplicate rows", "Convert column type", "Outliers (IQR)"])
     if op.startswith("Tidy"):
@@ -99,7 +107,10 @@ def cleaning():
         if st.button("Remove outlier rows"): apply(df[~mask], f"Removed outliers in {col}")
     else:
         st.info("This dataset has no numeric columns.")
-    st.write("Applied:", S.log or "nothing yet")
+    st.write("Applied:", "; ".join(S.log) or "nothing yet")
+    st.subheader("Current data after cleaning")
+    st.dataframe(df.head(100))
+    st.caption(f"Showing the first 100 of {len(df):,} rows.")
     if st.button("Reset data"):
         S.df, S.log, S.processed = S.original, [], None
         st.rerun()
