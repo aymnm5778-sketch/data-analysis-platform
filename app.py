@@ -70,6 +70,12 @@ def explorer():
             if pick:
                 view = view[view[c].astype(str).isin(pick)]
     st.caption(f"{len(view):,} matching rows")
+    if len(view):
+        st.subheader("Descriptive statistics")
+        if num:
+            st.dataframe(view[num].describe().T)
+        if cat:
+            st.dataframe(view[cat].describe(include="all").T.astype(str))
     n = st.number_input("Rows to show", 1, 500, 5)
     st.write("First rows"); st.dataframe(view.head(n))
     st.write("Last rows"); st.dataframe(view.tail(n))
