@@ -1,6 +1,6 @@
 """Answers to the survey's analysis questions (shown only for that dataset)."""
 import pandas as pd, plotly.express as px, streamlit as st
-from .data import normalize_text, text_cols
+from .data import normalize_text, text_cols, placeholders_to_nan
 
 NUMS = ["WorkExp", "YearsCode", "JobSat", "ConvertedCompYearly"]
 NEEDED = set("""ResponseId Age Country Education Employment Role Industry OrgSize AISelect AIDaily
@@ -19,6 +19,7 @@ def clean(raw):
     for c, mask in bad.items():
         d.loc[mask, c] = None
     d = d[~d["ResponseId"].astype(str).str.contains("_DUP", na=False)]
+    d, _ = placeholders_to_nan(d)
     return d.drop_duplicates(), {c: int(m.sum()) for c, m in bad.items()}
 
 def counts(s, n=10):
@@ -31,6 +32,7 @@ def show(t, title):
     if t.empty:
         return st.write("No answers.")
     st.dataframe(t)
+    st.plotly_chart(px.bar(x=t.index.astype(str), y=t.iloc[:, 0], labels={"x": "", "y": "count"}, title=title))
     st.write(f"Most common: **{t.index[0]}** ({t.iloc[0, 0]:,}, {t.iloc[0, 1]}%).")
 
 def multi(s, n=10):
@@ -46,7 +48,8 @@ def by_group(d, group, value, min_n=30):
 def page(raw):
     d, bad = clean(raw)
     st.caption("Q1–Q4 describe the file as uploaded. Later answers use tidied text, no exact duplicates, "
-               "and no values outside: experience 0–70 years, yearly pay 1–1,000,000 USD.")
+               "Unknown / Not Specified / N/A treated as missing, and no values outside: experience 0–70 years, "
+               "yearly pay 1–1,000,000 USD.")
     part = st.selectbox("Questions", ["Q1–Q5 Data quality", "Q6–Q11 People and work",
                                       "Q12–Q15 Pay and technology", "Q16–Q19 AI", "Q20–Q22 Relationships"])
     if part.startswith("Q1–"):
@@ -74,6 +77,7 @@ def page(raw):
             if spaces or case:
                 rows[c] = {"extra spaces": spaces, "different capitals": case}
         st.dataframe(pd.DataFrame(rows).T)
+        st.write(f"Placeholder answers (Unknown, Not Specified, N/A): **{placeholders_to_nan(raw)[1]:,}** cells.")
         st.subheader("Q5. Invalid or implausible values")
         st.dataframe(pd.Series(bad, name="values"))
     elif part.startswith("Q6"):
@@ -91,13 +95,18 @@ def page(raw):
     elif part.startswith("Q12"):
         pay = d["ConvertedCompYearly"]
         st.subheader("Q12. Yearly pay (USD)")
+        st.plotly_chart(px.histogram(d.dropna(subset=["ConvertedCompYearly"]), x="ConvertedCompYearly", nbins=60,
+                                     title="Distribution of yearly pay (USD)"))
         st.write(f"Median **{pay.median():,.0f}**, mean **{pay.mean():,.0f}**, from {pay.count():,} answers.")
         st.subheader("Q13. Pay by group (groups with 30+ answers)")
         bands = pd.cut(d["WorkExp"], [-1, 2, 5, 10, 20, 70], labels=["0–2", "3–5", "6–10", "11–20", "21+"])
         for label, col in [("Country", "Country"), ("Role", "Role"), ("Work experience", bands)]:
             st.write(f"**{label}**")
-            st.dataframe(d.groupby(col, observed=True)["ConvertedCompYearly"].agg(["count", "median"])
-                         .query("count >= 30").sort_values("median", ascending=False).head(10))
+            tab = (d.groupby(col, observed=True)["ConvertedCompYearly"].agg(["count", "median"])
+                   .query("count >= 30").sort_values("median", ascending=False).head(10))
+            st.dataframe(tab)
+            st.plotly_chart(px.bar(x=tab.index.astype(str), y=tab["median"], labels={"x": "", "y": "median pay"},
+                                   title=f"Median yearly pay by {label.lower()}"))
         for q, col, label in [("Q14", "LanguagesHaveWorkedWith", "Languages used"),
                               ("Q14", "LanguagesWantToWorkWith", "Languages wanted"),
                               ("Q15", "DatabasesHaveWorkedWith", "Databases"),
@@ -122,7 +131,9 @@ def page(raw):
             top = d[d[group].isin(d[group].value_counts().head(6).index)]
             for col in ["AITrust", "AISentiment"]:
                 st.write(f"**{col} by {group}**")
-                st.dataframe((pd.crosstab(top[group], top[col], normalize="index") * 100).round(1))
+                tab = (pd.crosstab(top[group], top[col], normalize="index") * 100).round(1)
+                st.dataframe(tab)
+                st.plotly_chart(px.imshow(tab, text_auto=".0f", aspect="auto", title=f"{col} by {group} (%)"))
         st.subheader("Q22. Three main insights")
         lang = multi(d["LanguagesHaveWorkedWith"], 1)
         pay = d["ConvertedCompYearly"]
