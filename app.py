@@ -53,6 +53,9 @@ def dashboard():
     a, b, c, d = st.columns(4)
     a.metric("Rows", f"{len(df):,}"); b.metric("Columns", df.shape[1])
     c.metric("Missing cells", f"{df.isna().sum().sum():,}"); d.metric("Duplicate rows", f"{df.duplicated().sum():,}")
+    e, f, g = st.columns(3)
+    e.metric("Numeric columns", len(num)); f.metric("Categorical / other columns", len(cat))
+    g.metric("Columns with missing values", int(df.isna().any().sum()))
     st.subheader("Data quality report")
     st.dataframe(D.quality(df))
     st.write("**Numeric columns:**", ", ".join(num) or "none")
@@ -97,7 +100,8 @@ def cleaning():
         st.dataframe(gaps)
     st.subheader("Choose a cleaning operation")
     op = st.selectbox("Operation", ["Tidy text (spaces and capitals)", "Handle missing values",
-        "Remove duplicate rows", "Convert column type", "Outliers (IQR)"])
+        "Remove duplicate rows", "Convert column type", "Outliers (IQR)",
+        "Replace Unknown / N/A with missing", "Drop columns"])
     if op.startswith("Tidy"):
         if st.button("Apply"): apply(D.normalize_text(df), op)
     elif op.startswith("Handle"):
@@ -116,7 +120,14 @@ def cleaning():
         kind = st.selectbox("New type", ["Number", "Text", "Category", "Date"])
         st.caption("Values that cannot be converted become missing.")
         if st.button("Apply"): apply(D.convert(df, col, kind), f"Converted {col} to {kind}")
-    elif num:
+    elif op.startswith("Replace"):
+        n = D.placeholders_to_nan(df)[1]
+        st.write(f"{n:,} placeholder cells found (Unknown, Not Specified, N/A, null)")
+        if st.button("Apply", disabled=n == 0): apply(D.placeholders_to_nan(df)[0], op)
+    elif op.startswith("Drop"):
+        cols = st.multiselect("Columns to drop", df.columns)
+        if st.button("Apply", disabled=not cols): apply(df.drop(columns=cols), f"Dropped columns: {', '.join(cols)}")
+    elif op.startswith("Outliers") and num:
         col = st.selectbox("Column", num)
         mask = D.outliers(df[col])
         st.write(f"{mask.sum():,} outliers"); st.dataframe(df[mask].head(100))
@@ -208,20 +219,24 @@ def visuals():
             x = st.selectbox("Split by", [None] + [c for c in cat if df[c].nunique() <= 30])
             fig = px.box(df, x=x, y=y)
         else:
-            x = st.selectbox("X", df.columns); y = st.selectbox("Y", num)
+            x = st.selectbox("X", num if kind == "Scatter" else list(df.columns)); y = st.selectbox("Y", num)
             shown = df.sort_values(x) if kind == "Line" and x in num else df
             fig = (px.line if kind == "Line" else px.scatter)(shown, x=x, y=y)
     st.plotly_chart(fig)
     st.download_button("Download chart (HTML)", fig.to_html(), "chart.html")
 
 def preprocessing():
-    st.caption("Missing values are handled under Data Cleaning. These steps create a separate processed copy.")
+    st.caption("These steps create a separate processed copy. Your cleaned data is not changed.")
+    gaps = df.columns[df.isna().any()].tolist()
+    miss = st.multiselect("Handle missing values in", gaps)
+    how = st.selectbox("Missing value strategy", ["Mean", "Median", "Mode", "Constant", "Drop rows"])
+    value = st.text_input("Constant", "Unknown", key="pp_const") if how == "Constant" else ""
     label = st.multiselect("Label encode", cat)
     hot = st.multiselect("One-hot encode (up to 50 categories)", [c for c in cat if c not in label and df[c].nunique() <= 50])
     scale = st.multiselect("Scale", num)
     scaler = st.radio("Scaler", ["StandardScaler", "MinMaxScaler"], horizontal=True)
     if st.button("Run preprocessing"):
-        S.processed = D.preprocess(df, label, hot, scale, scaler)
+        S.processed = D.preprocess(D.fill_missing(df, miss, how, value) if miss else df, label, hot, scale, scaler)
     if S.processed is not None:
         st.dataframe(S.processed.head(100))
 

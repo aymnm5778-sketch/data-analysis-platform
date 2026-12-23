@@ -95,3 +95,58 @@ def preprocess(df, label, onehot, scale, scaler):
         model = StandardScaler() if scaler == "StandardScaler" else MinMaxScaler()
         df[scale] = model.fit_transform(df[scale])
     return df
+
+DUP_ID = r"(?i)[_\- ](dup|duplicate|copy)\d*$"
+
+def auto_clean(df):
+    """Safe automatic cleaning applied on upload. Returns (clean data, list of steps)."""
+    log = []
+    out = normalize_text(df)
+    changed = int((out.ne(df) & ~(out.isna() & df.isna())).sum().sum())
+    if changed:
+        log.append(f"Tidied text: {changed:,} cells (extra spaces, inconsistent capitals)")
+    n = len(out)
+    out = out.drop_duplicates()
+    if n - len(out):
+        log.append(f"Removed {n - len(out):,} exact duplicate rows")
+    marked = pd.Series(False, index=out.index)
+    for c in [c for c in text_cols(out) if out[c].nunique() > .9 * len(out)]:  # ID-like columns only
+        marked |= out[c].astype("string").str.contains(DUP_ID, na=False)
+    if marked.any():
+        out = out[~marked]
+        log.append(f"Removed {int(marked.sum()):,} copied rows (ID ends with _DUP, _copy or similar)")
+    left = int(out.isna().sum().sum())
+    log.append(f"Missing values left as they are ({left:,} cells); fill or drop them in Data Cleaning if needed")
+    return out, log
+
+DUP_MARK = r"(?i)[_\- ](?:dup|duplicate|copy)\d*$"
+
+def auto_clean(df):
+    """Automatic first-pass cleaning. Returns the cleaned data and a list of steps taken."""
+    log = []
+    out = normalize_text(df)
+    changed = int((out.ne(df) & ~(out.isna() & df.isna())).sum().sum())
+    if changed:
+        log.append(f"Tidied text: {changed:,} cells (extra spaces, inconsistent capitals)")
+    n = len(out)
+    out = out.drop_duplicates()
+    if n != len(out):
+        log.append(f"Removed {n - len(out):,} exact duplicate rows")
+    marked = pd.Series(False, index=out.index)
+    for c in [c for c in text_cols(out) if out[c].nunique() > .9 * len(out)]:  # ID-like columns only
+        marked |= out[c].astype("string").str.contains(DUP_MARK, na=False)
+    if marked.any():
+        log.append(f"Removed {int(marked.sum()):,} rows whose ID is marked as a copy (_DUP)")
+        out = out[~marked]
+    return out, log or ["Nothing needed fixing"]
+
+PLACEHOLDER = r"(?i)(?:unknown|not specified|n/a|na|null|nan)"
+
+def placeholders_to_nan(df):
+    """Turn placeholder answers such as Unknown, Not Specified and N/A into real missing values."""
+    out, n = df.copy(), 0
+    for c in text_cols(out):
+        m = out[c].astype("string").str.strip().str.fullmatch(PLACEHOLDER, na=False)
+        n += int(m.sum())
+        out.loc[m, c] = None
+    return out, n
