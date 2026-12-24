@@ -96,49 +96,26 @@ def preprocess(df, label, onehot, scale, scaler):
         df[scale] = model.fit_transform(df[scale])
     return df
 
-DUP_ID = r"(?i)[_\- ](dup|duplicate|copy)\d*$"
+DUP_ID = r"(?i)[_\- ](?:dup|duplicate|copy)\d*$"
 
-def auto_clean(df):
-    """Safe automatic cleaning applied on upload. Returns (clean data, list of steps)."""
-    log = []
-    out = normalize_text(df)
-    changed = int((out.ne(df) & ~(out.isna() & df.isna())).sum().sum())
-    if changed:
-        log.append(f"Tidied text: {changed:,} cells (extra spaces, inconsistent capitals)")
-    n = len(out)
-    out = out.drop_duplicates()
-    if n - len(out):
-        log.append(f"Removed {n - len(out):,} exact duplicate rows")
-    marked = pd.Series(False, index=out.index)
-    for c in [c for c in text_cols(out) if out[c].nunique() > .9 * len(out)]:  # ID-like columns only
-        marked |= out[c].astype("string").str.contains(DUP_ID, na=False)
-    if marked.any():
-        out = out[~marked]
-        log.append(f"Removed {int(marked.sum()):,} copied rows (ID ends with _DUP, _copy or similar)")
-    left = int(out.isna().sum().sum())
-    log.append(f"Missing values left as they are ({left:,} cells); fill or drop them in Data Cleaning if needed")
-    return out, log
+def copied_rows(df):
+    """Rows whose ID-like column ends with _DUP, _copy or similar."""
+    marked = pd.Series(False, index=df.index)
+    for c in [c for c in text_cols(df) if df[c].nunique() > .9 * len(df)]:
+        marked |= df[c].astype("string").str.contains(DUP_ID, na=False)
+    return marked
 
-DUP_MARK = r"(?i)[_\- ](?:dup|duplicate|copy)\d*$"
-
-def auto_clean(df):
-    """Automatic first-pass cleaning. Returns the cleaned data and a list of steps taken."""
-    log = []
-    out = normalize_text(df)
-    changed = int((out.ne(df) & ~(out.isna() & df.isna())).sum().sum())
-    if changed:
-        log.append(f"Tidied text: {changed:,} cells (extra spaces, inconsistent capitals)")
-    n = len(out)
-    out = out.drop_duplicates()
-    if n != len(out):
-        log.append(f"Removed {n - len(out):,} exact duplicate rows")
-    marked = pd.Series(False, index=out.index)
-    for c in [c for c in text_cols(out) if out[c].nunique() > .9 * len(out)]:  # ID-like columns only
-        marked |= out[c].astype("string").str.contains(DUP_MARK, na=False)
-    if marked.any():
-        log.append(f"Removed {int(marked.sum()):,} rows whose ID is marked as a copy (_DUP)")
-        out = out[~marked]
-    return out, log or ["Nothing needed fixing"]
+def text_issues(df):
+    """Per column, how many cells have extra spaces or inconsistent capitals."""
+    tidy, rows = normalize_text(df), {}
+    for c in text_cols(df):
+        s = df[c].dropna()
+        s = s[s.map(lambda v: isinstance(v, str))]
+        trimmed = s.map(lambda v: " ".join(v.split()))
+        spaces, case = int((s != trimmed).sum()), int((trimmed != tidy.loc[s.index, c]).sum())
+        if spaces or case:
+            rows[c] = {"extra spaces": spaces, "different capitals": case}
+    return pd.DataFrame(rows).T
 
 PLACEHOLDER = r"(?i)(?:unknown|not specified|n/a|na|null|nan)"
 
