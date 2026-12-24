@@ -1,5 +1,4 @@
 import io
-import pandas as pd
 from xml.sax.saxutils import escape
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Table, TableStyle, Spacer
@@ -22,14 +21,6 @@ def pdf_report(df, name, log):
     if num.shape[1]:
         stats = num.agg(["mean", "median", "std", "min", "max"]).T.round(2)
         story += [p("Numeric statistics", "Heading2"), table(stats)]
-    cats = [c for c in df if c not in num.columns][:15]
-    if cats:
-        top = {c: (str(df[c].mode().iloc[0]), round(df[c].value_counts(normalize=True).iloc[0] * 100, 1))
-               for c in cats if df[c].notna().any()}
-        story += [p("Most common value of each text column", "Heading2"),
-                  table(pd.DataFrame(top, index=["most common", "share of answers %"]).T)]
-    if num.shape[1] > 1:
-        story += [p("Correlation (first 8 numeric columns)", "Heading2"), table(num.iloc[:, :8].corr().round(2))]
     story += [p("Cleaning steps", "Heading2")] + [p(x) for x in (log or ["None applied"])]
     SimpleDocTemplate(buf).build(story)
     return buf.getvalue()

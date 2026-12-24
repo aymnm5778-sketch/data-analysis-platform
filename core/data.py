@@ -5,7 +5,7 @@ from sklearn.preprocessing import LabelEncoder, StandardScaler, MinMaxScaler
 def load(name, raw, sheet=None):
     if name.lower().endswith(".csv"):
         try:
-            df = pd.read_csv(io.BytesIO(raw), sep=None, engine="python", encoding="utf-8-sig")
+            df = pd.read_csv(io.BytesIO(raw), sep=None, engine="python")
         except UnicodeDecodeError:
             df = pd.read_csv(io.BytesIO(raw), sep=None, engine="python", encoding="latin-1")
     else:
@@ -24,8 +24,6 @@ def detect_types(df):
         if s.empty or s.str.match(r"0\d").any():  # keep codes such as 00123
             continue
         num = pd.to_numeric(s.str.replace(",", ""), errors="coerce")
-        if s.nunique() > .9 * len(s) and num.isna().any():  # keep mixed ID columns as text
-            continue
         if num.notna().mean() >= .95:
             df[c] = pd.to_numeric(df[c].astype(str).str.strip().str.replace(",", ""), errors="coerce")
         elif s.str.match(r"\d{1,4}[-/]\d{1,2}[-/]\d{1,4}").mean() >= .95:
@@ -95,35 +93,3 @@ def preprocess(df, label, onehot, scale, scaler):
         model = StandardScaler() if scaler == "StandardScaler" else MinMaxScaler()
         df[scale] = model.fit_transform(df[scale])
     return df
-
-DUP_ID = r"(?i)[_\- ](?:dup|duplicate|copy)\d*$"
-
-def copied_rows(df):
-    """Rows whose ID-like column ends with _DUP, _copy or similar."""
-    marked = pd.Series(False, index=df.index)
-    for c in [c for c in text_cols(df) if df[c].nunique() > .9 * len(df)]:
-        marked |= df[c].astype("string").str.contains(DUP_ID, na=False)
-    return marked
-
-def text_issues(df):
-    """Per column, how many cells have extra spaces or inconsistent capitals."""
-    tidy, rows = normalize_text(df), {}
-    for c in text_cols(df):
-        s = df[c].dropna()
-        s = s[s.map(lambda v: isinstance(v, str))]
-        trimmed = s.map(lambda v: " ".join(v.split()))
-        spaces, case = int((s != trimmed).sum()), int((trimmed != tidy.loc[s.index, c]).sum())
-        if spaces or case:
-            rows[c] = {"extra spaces": spaces, "different capitals": case}
-    return pd.DataFrame(rows).T
-
-PLACEHOLDER = r"(?i)(?:unknown|not specified|n/a|na|null|nan)"
-
-def placeholders_to_nan(df):
-    """Turn placeholder answers such as Unknown, Not Specified and N/A into real missing values."""
-    out, n = df.copy(), 0
-    for c in text_cols(out):
-        m = out[c].astype("string").str.strip().str.fullmatch(PLACEHOLDER, na=False)
-        n += int(m.sum())
-        out.loc[m, c] = None
-    return out, n
