@@ -2,11 +2,11 @@ import io
 import numpy as np, pandas as pd, plotly.express as px, streamlit as st
 from core import data as D
 from core.report import pdf_report
-from core import groupby as G
+from core import questions as Q
 
 st.set_page_config(page_title="Data Analysis Platform", layout="wide")
 PAGES = ["Dashboard", "Data Explorer", "Data Cleaning", "Exploratory Data Analysis",
-         "Group By", "Visualization", "Data Preprocessing", "Export & Download"]
+         "Visualization", "Data Preprocessing", "Export & Download"]
 
 up = st.sidebar.file_uploader("Upload a dataset", type=["csv", "xlsx", "xls"])
 if not up:
@@ -36,7 +36,8 @@ if df.empty:
     st.stop()
 num = df.select_dtypes("number").columns.tolist()
 cat = [c for c in df if c not in num]
-page = st.sidebar.radio("Section", PAGES)
+extra = ["Analysis Questions"] if Q.NEEDED <= set(df.columns) else []
+page = st.sidebar.radio("Section", PAGES + extra)
 st.title(page)
 
 def apply(new, note):
@@ -99,16 +100,9 @@ def cleaning():
         st.dataframe(gaps)
     st.subheader("Choose a cleaning operation")
     op = st.selectbox("Operation", ["Tidy text (spaces and capitals)", "Handle missing values",
-        "Remove duplicate rows", "Remove copied rows (ID ends with _DUP or _copy)",
-        "Set values outside a range to missing", "Set chosen values to missing", "Convert column type", "Outliers (IQR)",
+        "Remove duplicate rows", "Convert column type", "Outliers (IQR)",
         "Replace Unknown / N/A with missing", "Drop columns"])
     if op.startswith("Tidy"):
-        issues = D.text_issues(df)
-        if len(issues):
-            st.write("Columns with inconsistent text (cells affected)")
-            st.dataframe(issues)
-        else:
-            st.success("No inconsistent spaces or capitals found.")
         if st.button("Apply"): apply(D.normalize_text(df), op)
     elif op.startswith("Handle"):
         cols = st.multiselect("Columns", df.columns[df.isna().any()])
@@ -116,36 +110,11 @@ def cleaning():
         value = st.text_input("Constant", "Unknown") if how == "Constant" else ""
         if st.button("Apply", disabled=not cols):
             apply(D.fill_missing(df, cols, how, value), f"{how} on {', '.join(cols)}")
-    elif op.startswith("Remove duplicate"):
-        skip = st.multiselect("Ignore these columns when comparing (for example an ID)", df.columns)
-        cols = [c for c in df if c not in skip] or list(df.columns)
-        st.write(f"**{df.duplicated(subset=cols).sum():,}** duplicate rows" + (" ignoring " + ", ".join(skip) if skip else " (exact)"))
+    elif op.startswith("Remove"):
+        st.write(f"{df.duplicated().sum():,} exact duplicates")
+        cols = st.multiselect("Compare only these columns (empty means all)", df.columns)
         if st.button("Apply"):
-            apply(df.drop_duplicates(subset=cols), "Removed duplicates" + (f" (ignoring {', '.join(skip)})" if skip else ""))
-    elif op.startswith("Remove copied"):
-        marked = D.copied_rows(df)
-        st.write(f"**{marked.sum():,}** rows have an ID marked as a copy")
-        if marked.any(): st.dataframe(df[marked].head(20))
-        if st.button("Apply", disabled=not marked.any()): apply(df[~marked], op)
-    elif op.startswith("Set values outside") and num:
-        col = st.selectbox("Column", num)
-        a, b = st.columns(2)
-        lo = a.number_input("Lowest valid value", value=0.0, key=f"lo{col}")
-        hi = b.number_input("Highest valid value", value=float(df[col].max()) if df[col].notna().any() else 0.0, key=f"hi{col}")
-        bad = df[col].notna() & ~df[col].between(lo, hi)
-        st.write(f"**{bad.sum():,}** values of {col} are outside {lo:,.0f} to {hi:,.0f}")
-        if bad.any(): st.dataframe(df.loc[bad, col].value_counts().rename("rows"))
-        if st.button("Apply", disabled=not bad.any()):
-            new = df.copy(); new[col] = new[col].mask(bad)
-            apply(new, f"{col}: values outside {lo:g} to {hi:g} set to missing")
-    elif op.startswith("Set chosen"):
-        col = st.selectbox("Column", df.columns)
-        counts = df[col].dropna().astype(str).value_counts()
-        st.dataframe(counts.sort_values().head(30).rename("rows (rarest first)"))
-        pick = st.multiselect("Values to set as missing", counts.index)
-        if st.button("Apply", disabled=not pick):
-            new = df.copy(); new[col] = new[col].mask(new[col].astype(str).isin(pick))
-            apply(new, f"{col}: set {', '.join(pick)} to missing")
+            apply(df.drop_duplicates(subset=cols or None), f"Removed duplicates ({', '.join(cols) or 'all columns'})")
     elif op.startswith("Convert"):
         col = st.selectbox("Column", df.columns)
         kind = st.selectbox("New type", ["Number", "Text", "Category", "Date"])
@@ -230,62 +199,6 @@ def eda():
         st.dataframe(corr)
         st.plotly_chart(px.imshow(corr, text_auto=".2f", aspect="auto", zmin=-1, zmax=1,
                                   color_continuous_scale="RdBu_r", title="Correlation heatmap"))
-
-def group_by():
-    cols = list(df.columns)
-    ids = [c for c in df if df[c].nunique() > .9 * len(df)]
-    start = next((i for i, c in enumerate(cols) if c in cat and 2 <= df[c].nunique() <= 30), 0)
-    a, b = st.columns(2)
-    g1 = a.selectbox("Group by", cols, index=start)
-    g2 = b.selectbox("Then by (optional)", [None] + [c for c in cols if c != g1])
-    groups = [g1] + ([g2] if g2 else [])
-    a, b = st.columns(2)
-    value = a.selectbox("Value", [G.ROWS] + [c for c in cols if c not in groups])
-    aggs = ["count"] if value == G.ROWS else (["median", "mean", "sum", "min", "max"] if value in num else []) + ["count", "nunique"]
-    agg = b.selectbox("Aggregation", aggs)
-    split = G.multi_cols(df, [c for c in groups if c not in num])
-    if split and not st.checkbox(f"Count each answer separately (split by ';'): {', '.join(split)}", True):
-        split = []
-    edges = None
-    if g1 in num and df[g1].nunique() > 15:
-        text = st.text_input(f"Ranges for {g1} (optional, edges separated by commas, e.g. 0,10,20,30)")
-        if text.strip():
-            edges = [float(x) for x in text.split(",")]
-    two = bool(g2) and value == G.ROWS
-    a, b, c = st.columns(3)
-    top = a.number_input("Groups to show", 1, 200, 10)
-    min_rows = b.number_input("Smallest group to include (rows)", 1, 100000, 1)
-    sort = c.selectbox("Sort by", ["Result", "Number of rows", "Group name"], disabled=two)
-    within = two and st.checkbox(f"Show as % within each {g1}")
-    for col in groups:
-        if col in ids:
-            st.caption(f"{col} is almost all unique values (like an ID), so grouping by it is not meaningful.")
-    table, used = G.group_table(df, groups, value, agg, split, edges, min_rows, sort, top, within)
-    if table.empty:
-        return st.info("No groups match these settings.")
-    st.subheader("Result")
-    st.caption(f"Based on {used:,} rows that have a value in the chosen columns.")
-    st.dataframe(table)
-    name = " and ".join(groups)
-    if two:
-        fig = px.imshow(table, text_auto=".1f" if within else True, aspect="auto",
-                        title=f"{'% within ' + g1 if within else 'Rows'}: {name}")
-        fig.update_xaxes(type="category"); fig.update_yaxes(type="category")
-    else:
-        y = table.columns[0 if value == G.ROWS else 1]
-        flat = pd.DataFrame({"group": [" | ".join(map(str, i)) if isinstance(i, tuple) else str(i) for i in table.index],
-                             y: table[y].to_numpy()})
-        kind = st.radio("Chart", ["Bar", "Pie", "Line"], horizontal=True)
-        title = f"{y} by {name}"
-        if kind == "Bar":
-            fig = px.bar(flat, x="group", y=y, text_auto=".3s", title=title, labels={"group": name})
-        elif kind == "Pie":
-            fig = px.pie(flat, names="group", values=y, title=title)
-        else:
-            fig = px.line(flat, x="group", y=y, markers=True, title=title, labels={"group": name})
-        fig.update_xaxes(type="category")
-    st.plotly_chart(fig)
-    st.download_button("Download result (CSV)", table.to_csv(), "group_by.csv")
 
 def custom_chart():
     kind = st.selectbox("Chart", ["Histogram", "Bar", "Pie", "Box", "Scatter", "Line", "Correlation heatmap"])
@@ -485,6 +398,9 @@ def export():
         st.download_button("Download PDF", pdf_report(df, up.name, S.log), "report.pdf")
 
 try:
-    dict(zip(PAGES, [dashboard, explorer, cleaning, eda, group_by, visuals, preprocessing, export]))[page]()
+    if page == "Analysis Questions":
+        Q.page(S.original)
+    else:
+        dict(zip(PAGES, [dashboard, explorer, cleaning, eda, visuals, preprocessing, export]))[page]()
 except Exception as e:
     st.error(f"That operation failed: {e}. Check the selected columns and try again.")
